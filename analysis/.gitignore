@@ -1,0 +1,3 @@
+# Large regenerable per-token gradient tensors (reconstructable from grad_z + x). Too big for GitHub.
+olmoe_step25000_pertoken_router_wgrad.pt
+olmoe_step25000_pertoken_router_wgrad_valid.pt

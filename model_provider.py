@@ -56,7 +56,25 @@ def model_provider(
         # [ModelOpt]: Use custom builder + spec when modelopt is enabled
         model_builder = modelopt_gpt_hybrid_builder
 
-    return model_builder(args, pre_process, post_process, vp_stage, config=config, pg_collection=pg_collection)
+    model = model_builder(args, pre_process, post_process, vp_stage, config=config, pg_collection=pg_collection)
+
+    # [router-only probe] When FREEZE_NONROUTER=1, train only the MoE router. Keep all params
+    # requires_grad=True (Megatron's DistributedOptimizer KeyErrors on params missing from its
+    # grad buffer) and attach a zero-grad backward hook to every non-router param so it gets no
+    # update. Combine with --weight-decay 0 so decay can't drift the frozen params.
+    import os
+    if os.environ.get("FREEZE_NONROUTER") == "1":
+        n_train, n_frozen = 0, 0
+        for name, p in model.named_parameters():
+            if ".router." in name:
+                n_train += p.numel()
+            else:
+                p.register_hook(lambda g: g * 0)
+                n_frozen += p.numel()
+        print_rank_0(f"[FREEZE_NONROUTER] router params={n_train} (trainable), "
+                     f"non-router={n_frozen} (zero-grad hook)")
+
+    return model
 
 
 def count_parameters_in_layer(model, layer_name):

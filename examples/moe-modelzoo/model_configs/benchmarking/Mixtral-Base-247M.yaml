@@ -1,0 +1,100 @@
+ENV_VARS:
+  CUDA_DEVICE_MAX_CONNECTIONS: 1
+  TORCH_NCCL_AVOID_RECORD_STREAMS: 1
+  NVTE_ALLOW_NONDETERMINISTIC_ALGO: 1
+  PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+  NCCL_NVLS_ENABLE: 0
+
+MODEL_ARGS:
+  # Distributed args (dense model: no expert parallelism)
+  --distributed-timeout-minutes: 60
+  --tensor-model-parallel-size: ${TP}
+  --pipeline-model-parallel-size: ${PP}
+  --context-parallel-size: ${CP}
+  --use-distributed-optimizer: true
+  --overlap-grad-reduce: true
+  --overlap-param-gather: true
+
+  # Training args
+  --use-mcore-models: true
+  --sequence-parallel: true
+  --use-flash-attn: true
+  --disable-bias-linear: true
+  --micro-batch-size: ${MBS}
+  --global-batch-size: ${GBS}
+  --train-samples: 268554688
+  --exit-duration-in-mins: 230
+
+  # Transformer Engine args
+  --transformer-impl: transformer_engine
+
+  # Data args
+  --data-cache-path: ${WORKSPACE}/data_cache
+  --tokenizer-type: Llama2Tokenizer
+  --tokenizer-model: ${TOKENIZER_MODEL}
+  --data-path: ${DATA_PATH}
+  --split: 99,1,0
+  --no-mmap-bin-files: true
+  --num-workers: 6
+
+  # Network size args -- identical to Mixtral-8x247M but DENSE:
+  # each MoE layer collapsed to a single expert (ffn-hidden-size 2048), no routing.
+  --untie-embeddings-and-output-weights: true
+  --use-rotary-position-embeddings: true
+  --rotary-percent: 0.5
+  --normalization: RMSNorm
+  --swiglu: true
+  --num-layers: 12
+  --hidden-size: 1024
+  --num-attention-heads: 16
+  --group-query-attention: true
+  --num-query-groups: 4
+  --ffn-hidden-size: 2048
+  --seq-length: ${SEQ_LEN}
+  --max-position-embeddings: 4096
+
+  # Add regularization args
+  --attention-dropout: 0.0
+  --hidden-dropout: 0.0
+  --clip-grad: 1.0
+  --weight-decay: 0.1
+
+  # Add learning rate args
+  --lr-decay-samples: 255126953
+  --lr-warmup-samples: 122071
+  --lr: 3e-4
+  --min-lr: 3e-5
+  --lr-decay-style: cosine
+  --adam-beta1: 0.9
+  --adam-beta2: 0.95
+
+  # (no MoE args -- this is a dense model)
+
+  # Add validation args
+  --eval-iters: 32
+  --eval-interval: 2000
+
+  # Add checkpointing args
+  --load: ${OUTPUT_PATH}/checkpoints
+  --save: ${OUTPUT_PATH}/checkpoints
+  --no-ckpt-fully-parallel-save: true
+  --save-interval: 500
+  --dist-ckpt-strictness: log_all
+
+  # Add initialization args
+  --init-method-std: 0.02
+
+  # Add logging args
+  --log-timers-to-tensorboard: true
+  --log-memory-to-tensorboard: true
+  --log-num-zeros-in-grad: true
+  --log-params-norm: true
+  --log-validation-ppl-to-tensorboard: true
+  --log-throughput: true
+  --log-interval: 1
+  --tensorboard-dir: ${OUTPUT_PATH}/tensorboard
+  --wandb-project: ${WANDB_PROJECT}
+  --wandb-exp-name: Mixtral-Base-247M-TP${TP}PP${PP}CP${CP}VPP${VPP}-MBS${MBS}GBS${GBS}-${COMMENT}
+
+  # Add mixed precision args
+  --bf16: true

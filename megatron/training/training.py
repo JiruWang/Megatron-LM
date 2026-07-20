@@ -2039,6 +2039,23 @@ def setup_model_and_optimizer(
     model = _build_model_wrapper(wrap_with_ddp)
     unwrapped_model = unwrap_model(model)
 
+    # [router-only probe] When FREEZE_NONROUTER=1, train only the MoE router. We keep all
+    # params requires_grad=True (Megatron's DistributedOptimizer KeyErrors on params missing
+    # from its grad buffer), and instead attach a zero-grad backward hook to every non-router
+    # param so it receives no gradient. Combine with --weight-decay 0 so decay can't drift them.
+    import os as _os_freeze
+    if _os_freeze.environ.get("FREEZE_NONROUTER") == "1" and not args.moe_use_upcycling:
+        _n_router, _n_frozen = 0, 0
+        for _chunk in model:
+            for _pname, _param in _chunk.named_parameters():
+                if ".router." in _pname:
+                    _n_router += _param.numel()
+                else:
+                    _param.register_hook(lambda g: g * 0)
+                    _n_frozen += _param.numel()
+        print_rank_0(f"[FREEZE_NONROUTER] router params={_n_router} (trainable), "
+                     f"non-router={_n_frozen} (zero-grad hook)")
+
     if args.logits_save_dir is not None:
         from megatron.training.distillation import LogitsSaverHooks
 
@@ -2108,6 +2125,16 @@ def setup_model_and_optimizer(
         args.expert_model_parallel_size = 1
         args.ffn_hidden_size = moe_ffn_hidden_size * args.moe_upcycling_granularity
 
+        # This version always builds models from cfg_container.model (config_container path),
+        # so the model build ignores the args reset above. Mirror the reset onto the
+        # transformer config so the upcycling source is built as a genuine dense model.
+        _tc = getattr(getattr(cfg_container, "model", None), "transformer", None) if cfg_container is not None else None
+        if _tc is not None:
+            _cfg_saved = (_tc.num_moe_experts, _tc.expert_model_parallel_size, _tc.ffn_hidden_size)
+            _tc.num_moe_experts = None
+            _tc.expert_model_parallel_size = 1
+            _tc.ffn_hidden_size = moe_ffn_hidden_size * args.moe_upcycling_granularity
+
         # get dense model
         dense_model_for_upcycling = _build_model_wrapper(wrap_with_ddp=True)
 
@@ -2115,6 +2142,8 @@ def setup_model_and_optimizer(
         args.num_experts = num_experts
         args.expert_model_parallel_size = expert_model_parallel_size
         args.ffn_hidden_size = moe_ffn_hidden_size
+        if _tc is not None:
+            _tc.num_moe_experts, _tc.expert_model_parallel_size, _tc.ffn_hidden_size = _cfg_saved
 
         # execute upcycling
         _, args.num_floating_point_operations_so_far = upcycling_utils.load_and_upcycle_model(
@@ -2122,7 +2151,7 @@ def setup_model_and_optimizer(
             unwrapped_model,
             dense_model_for_upcycling,
             load_kwargs={
-                'model': dense_model_for_upcycling,
+                'ddp_model': dense_model_for_upcycling,
                 'optimizer': None,
                 'opt_param_scheduler': None,
             },

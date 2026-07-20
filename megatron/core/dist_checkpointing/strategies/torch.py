@@ -892,7 +892,9 @@ class TorchDistLoadShardedStrategy:
         fsr = _get_filesystem_reader(
             checkpoint_dir, cache_metadata=self.cache_metadata, async_strategy=async_strategy
         )
-        checkpoint.load(
+        # torch 2.6's dcp.load() dropped `no_dist` and made storage_reader kw-only;
+        # the deprecated load_state_dict keeps the old signature we rely on here.
+        checkpoint.load_state_dict(
             pyt_state_dict,
             fsr,
             planner=MCoreLoadPlanner(

@@ -209,7 +209,9 @@ def load_common_state_dict(checkpoint_dir: Union[str, Path]) -> StateDict:
 
     unique_key = ShardedObject("common_state", None, (1,), (0,)).unique_key
     pyt_state_dict = {unique_key: io.BytesIO()}
-    torch.distributed.checkpoint.load(
+    # torch 2.6's dcp.load() dropped the `no_dist` kwarg; the (deprecated) load_state_dict
+    # still accepts it, which is what we need for a single-rank, uncoordinated common load.
+    torch.distributed.checkpoint.load_state_dict(
         pyt_state_dict, storage_reader=_get_filesystem_reader(checkpoint_dir), no_dist=True
     )
 
